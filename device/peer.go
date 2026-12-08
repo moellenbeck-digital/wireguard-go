@@ -113,6 +113,14 @@ func (device *Device) NewPeer(pk NoisePublicKey) (*Peer, error) {
 	return peer, nil
 }
 
+// SetHybridHandshake sets whether this peer should use hybrid post-quantum handshakes.
+// Both peers must use the same setting for communication to be possible.
+func (peer *Peer) SetHybridHandshake(hybrid bool) {
+	peer.handshake.mutex.Lock()
+	defer peer.handshake.mutex.Unlock()
+	peer.handshake.hybridHandshake = hybrid
+}
+
 func (peer *Peer) SendBuffers(buffers [][]byte) error {
 	peer.device.net.RLock()
 	defer peer.device.net.RUnlock()

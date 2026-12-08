@@ -123,7 +123,11 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 		return err
 	}
 
-	packet := make([]byte, MessageInitiationSize)
+	size := MessageInitiationSize
+	if msg.HasKEM {
+		size = MessageHybridInitiationSize
+	}
+	packet := make([]byte, size)
 	_ = msg.marshal(packet)
 	peer.cookieGenerator.AddMacs(packet)
 
@@ -152,7 +156,11 @@ func (peer *Peer) SendHandshakeResponse() error {
 		return err
 	}
 
-	packet := make([]byte, MessageResponseSize)
+	size := MessageResponseSize
+	if response.HasKEM {
+		size = MessageHybridResponseSize
+	}
+	packet := make([]byte, size)
 	_ = response.marshal(packet)
 	peer.cookieGenerator.AddMacs(packet)
 
