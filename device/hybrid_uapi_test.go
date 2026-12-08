@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The wave-mesh desktop client never links wireguard-go: it runs it as a
@@ -72,5 +73,73 @@ func TestHybridRejectsOtherValues(t *testing.T) {
 		if err == nil {
 			t.Fatal("hybrid=yes was accepted")
 		}
+	}
+}
+
+// A pair that is switched while a session is up must not keep using it: the
+// session's keys came out of the other handshake.
+func TestSwitchingHybridEndsTheSession(t *testing.T) {
+	goroutineLeakCheck(t)
+	pair := genTestPair(t, true)
+	pair.Send(t, Ping, nil)
+	pair.Send(t, Pong, nil)
+
+	for i := range pair {
+		for _, peer := range pair[i].dev.peers.keyMap {
+			if peer.lastHandshakeNano.Load() == 0 {
+				t.Fatalf("device %d: no handshake before the switch", i)
+			}
+		}
+	}
+
+	// A second initiation inside HandshakeInitationRate is dropped as a flood,
+	// and the retry comes only after RekeyTimeout; no real switch is that fast.
+	time.Sleep(2 * HandshakeInitationRate)
+	setHybrid(t, &pair, "true")
+
+	for i := range pair {
+		for _, peer := range pair[i].dev.peers.keyMap {
+			if peer.lastHandshakeNano.Load() != 0 {
+				t.Fatalf("device %d still reports the classical handshake", i)
+			}
+			peer.keypairs.RLock()
+			current := peer.keypairs.current
+			peer.keypairs.RUnlock()
+			if current != nil && current.sendNonce.Load() < RejectAfterMessages {
+				t.Fatalf("device %d can still send under the classical session", i)
+			}
+		}
+	}
+
+	// Setting it again changes nothing and must not cost a handshake.
+	pair.Send(t, Ping, nil)
+	pair.Send(t, Pong, nil)
+	var before [2]int64
+	for i := range pair {
+		for _, peer := range pair[i].dev.peers.keyMap {
+			before[i] = peer.lastHandshakeNano.Load()
+			if before[i] == 0 {
+				t.Fatalf("device %d: no hybrid handshake after the switch", i)
+			}
+		}
+	}
+	setHybrid(t, &pair, "true")
+	for i := range pair {
+		for _, peer := range pair[i].dev.peers.keyMap {
+			if peer.lastHandshakeNano.Load() != before[i] {
+				t.Fatalf("device %d: an unchanged setting ended the session", i)
+			}
+		}
+	}
+}
+
+// The probe wave-mesh sends: the device's own key. It names a placeholder peer
+// that belongs to no device, and must neither fail nor crash.
+func TestHybridOnOwnKeyIsHarmless(t *testing.T) {
+	pair := genTestPair(t, false)
+	own := pair[0].dev.staticIdentity.publicKey
+	cfg := "public_key=" + hex.EncodeToString(own[:]) + "\nupdate_only=true\nhybrid=true\n"
+	if err := pair[0].dev.IpcSet(cfg); err != nil {
+		t.Fatal(err)
 	}
 }

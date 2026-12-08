@@ -115,10 +115,24 @@ func (device *Device) NewPeer(pk NoisePublicKey) (*Peer, error) {
 
 // SetHybridHandshake sets whether this peer should use hybrid post-quantum handshakes.
 // Both peers must use the same setting for communication to be possible.
+//
+// A change ends the current session: its keys came out of the other kind of
+// handshake, and without this a peer switched to hybrid would go on sending
+// under classically negotiated keys for up to RejectAfterTime while `get`
+// already says hybrid=true. The time of the last handshake goes with it, so
+// that what is reported never pairs the new setting with the old handshake.
 func (peer *Peer) SetHybridHandshake(hybrid bool) {
 	peer.handshake.mutex.Lock()
-	defer peer.handshake.mutex.Unlock()
+	changed := peer.handshake.hybridHandshake != hybrid
 	peer.handshake.hybridHandshake = hybrid
+	peer.handshake.mutex.Unlock()
+
+	// A placeholder peer of the UAPI (the device's own key, update_only on an
+	// unknown key) belongs to no device and has no session.
+	if changed && peer.device != nil {
+		peer.ExpireCurrentKeypairs()
+		peer.lastHandshakeNano.Store(0)
+	}
 }
 
 func (peer *Peer) SendBuffers(buffers [][]byte) error {
